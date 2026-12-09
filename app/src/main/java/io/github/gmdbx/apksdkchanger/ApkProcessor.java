@@ -15,8 +15,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Collections;
 import java.util.Enumeration;
-import java.util.Locale;
 import java.util.Iterator;
+import java.util.Locale;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -26,16 +26,19 @@ final class ApkProcessor {
     static final int DEFAULT_TARGET = 37;
     private static final int EXPORTED_ID = 0x01010010;
     private static final int NAME_ID = 0x01010003;
+    private static final int MAX_SDK_VERSION_ID = 0x01010271;
+    private static final String ALL_FILES_PERMISSION = "android.permission.MANAGE_EXTERNAL_STORAGE";
     private static final String MANIFEST = "AndroidManifest.xml";
     private static final int MAX_MANIFEST_SIZE = 8 * 1024 * 1024;
 
     private ApkProcessor() {}
 
     static void process(File source, File unsigned, File signed, Integer target,
-                        ApkSigner.SignerConfig signer) throws Exception {
+                        boolean allFilesAccess, ApkSigner.SignerConfig signer) throws Exception {
+        boolean editManifest = target != null || allFilesAccess;
         try (ZipFile input = new ZipFile(source)) {
             byte[] manifest = readManifest(input);
-            if (target != null) {
+            if (editManifest) {
                 AndroidManifestBlock xml = AndroidManifestBlock.load(new ByteArrayInputStream(manifest));
                 if (xml.getManifestElement() == null) {
                     throw new IOException("Некорректный манифест APK.");
@@ -43,18 +46,16 @@ final class ApkProcessor {
                 if (xml.isSplit()) {
                     throw new IOException("Выбери самостоятельный APK. Сплит-пакеты не поддерживаются.");
                 }
-                Integer minimum = xml.getMinSdkVersion();
-                if (minimum != null && target < minimum) {
-                    throw new IOException("Укажи targetSdkVersion не ниже minSdkVersion (" + minimum + ").");
+                if (target != null) {
+                    setTargetSdk(xml, target);
                 }
-                xml.setTargetSdkVersion(target);
-                if (target >= 31) {
-                    declareExportedComponents(xml.getManifestElement());
+                if (allFilesAccess) {
+                    xml.addUsesPermission(ALL_FILES_PERMISSION).removeAttributesWithId(MAX_SDK_VERSION_ID);
                 }
                 xml.refreshFull();
                 manifest = xml.getBytes();
             }
-            repack(input, unsigned, manifest, target != null);
+            repack(input, unsigned, manifest, editManifest);
         }
 
         new ApkSigner.Builder(Collections.singletonList(signer))
@@ -71,6 +72,17 @@ final class ApkProcessor {
         ApkVerifier.Result result = new ApkVerifier.Builder(signed).build().verify();
         if (!result.isVerified()) {
             throw new IOException("Проверка подписи APK завершилась ошибкой: " + result.getErrors());
+        }
+    }
+
+    private static void setTargetSdk(AndroidManifestBlock xml, int target) throws IOException {
+        Integer minimum = xml.getMinSdkVersion();
+        if (minimum != null && target < minimum) {
+            throw new IOException("Укажи targetSdkVersion не ниже minSdkVersion (" + minimum + ").");
+        }
+        xml.setTargetSdkVersion(target);
+        if (target >= 31) {
+            declareExportedComponents(xml.getManifestElement());
         }
     }
 

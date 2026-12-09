@@ -1,13 +1,16 @@
 package io.github.gmdbx.apksdkchanger;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.text.InputType;
 import android.view.View;
 import android.view.WindowInsets;
@@ -50,6 +53,7 @@ public final class MainActivity extends Activity {
     private TextView keyLabel;
     private TextView status;
     private Switch changeTarget;
+    private CheckBox allFilesAccess;
     private CheckBox useOwnKey;
     private EditText target;
     private EditText password;
@@ -75,6 +79,7 @@ public final class MainActivity extends Activity {
             changeTarget.setChecked(state.getBoolean("change", true));
             target.setText(state.getString("target", String.valueOf(ApkProcessor.DEFAULT_TARGET)));
             useOwnKey.setChecked(state.getBoolean("own"));
+            allFilesAccess.setChecked(state.getBoolean("allFilesAccess"));
             alias.setText(state.getString("alias", ""));
         }
         updateControls();
@@ -125,6 +130,17 @@ public final class MainActivity extends Activity {
         target.setText(String.valueOf(ApkProcessor.DEFAULT_TARGET));
         add(settings, target, 4);
 
+        LinearLayout permissions = card(content, "Доступ к файлам");
+        allFilesAccess = new CheckBox(this);
+        allFilesAccess.setText("Добавить запрос доступа ко всем файлам");
+        allFilesAccess.setTextColor(PAPER);
+        add(permissions, allFilesAccess, 8);
+        add(permissions, label("На Android 11 и новее после установки APK выбери это приложение в системных настройках доступа ко всем файлам.", 14, MUTED, false), 4);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            add(permissions, button("Открыть настройки доступа", false,
+                    view -> openFileAccessSettings()), 8);
+        }
+
         LinearLayout signing = card(content, "Подпись");
         useOwnKey = new CheckBox(this);
         useOwnKey.setText("Использовать свой ключ PKCS#12");
@@ -152,6 +168,14 @@ public final class MainActivity extends Activity {
         status = label("", 15, MUTED, false);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         add(content, status, 10);
+    }
+
+    private void openFileAccessSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+        } catch (ActivityNotFoundException error) {
+            showStatus("Открой системные настройки и найди «Доступ ко всем файлам».", false);
+        }
     }
 
     private void openFile(int request, String mimeType) {
@@ -225,6 +249,7 @@ public final class MainActivity extends Activity {
         Uri apk = source;
         Uri keystore = keyFile;
         Integer sdk = requested;
+        boolean requestAllFilesAccess = allFilesAccess.isChecked();
         String keyAlias = alias.getText().toString().trim();
         char[] secret = new char[password.length()];
         password.getText().getChars(0, secret.length, secret, 0);
@@ -252,7 +277,7 @@ public final class MainActivity extends Activity {
                 } else {
                     signer = SigningKeys.local();
                 }
-                ApkProcessor.process(copied, unsigned, output, sdk, signer);
+                ApkProcessor.process(copied, unsigned, output, sdk, requestAllFilesAccess, signer);
                 File complete = output;
                 runOnUiThread(() -> {
                     if (isDestroyed()) {
@@ -357,6 +382,7 @@ public final class MainActivity extends Activity {
         pickKey.setEnabled(!busy);
         useOwnKey.setEnabled(!busy);
         changeTarget.setEnabled(!busy);
+        allFilesAccess.setEnabled(!busy);
         target.setEnabled(!busy);
         alias.setEnabled(!busy);
         password.setEnabled(!busy);
@@ -386,6 +412,7 @@ public final class MainActivity extends Activity {
         state.putParcelable("source", source);
         state.putParcelable("key", keyFile);
         state.putBoolean("change", changeTarget.isChecked());
+        state.putBoolean("allFilesAccess", allFilesAccess.isChecked());
         state.putString("target", target.getText().toString());
         state.putBoolean("own", useOwnKey.isChecked());
         state.putString("alias", alias.getText().toString());

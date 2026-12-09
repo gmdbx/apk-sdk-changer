@@ -1,0 +1,9 @@
+APK SDK Changer includes the following components under the Apache License 2.0:
+
+ARSCLib 1.4.0
+Copyright REAndroid contributors
+https://github.com/REAndroid/ARSCLib
+
+Android APK Signature Library (apksig) 8.13.2
+Copyright The Android Open Source Project
+https://android.googlesource.com/platform/tools/apksig/

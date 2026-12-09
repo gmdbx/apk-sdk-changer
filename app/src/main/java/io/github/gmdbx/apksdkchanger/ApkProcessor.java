@@ -3,6 +3,8 @@ package io.github.gmdbx.apksdkchanger;
 import com.android.apksig.ApkSigner;
 import com.android.apksig.ApkVerifier;
 import com.reandroid.arsc.chunk.xml.AndroidManifestBlock;
+import com.reandroid.arsc.chunk.xml.ResXmlAttribute;
+import com.reandroid.arsc.chunk.xml.ResXmlElement;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -14,6 +16,7 @@ import java.io.InputStream;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.Locale;
+import java.util.Iterator;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -21,6 +24,8 @@ import java.util.zip.ZipOutputStream;
 
 final class ApkProcessor {
     static final int DEFAULT_TARGET = 37;
+    private static final int EXPORTED_ID = 0x01010010;
+    private static final int NAME_ID = 0x01010003;
     private static final String MANIFEST = "AndroidManifest.xml";
     private static final int MAX_MANIFEST_SIZE = 8 * 1024 * 1024;
 
@@ -43,6 +48,9 @@ final class ApkProcessor {
                     throw new IOException("Укажи targetSdkVersion не ниже minSdkVersion (" + minimum + ").");
                 }
                 xml.setTargetSdkVersion(target);
+                if (target >= 31) {
+                    declareExportedComponents(xml.getManifestElement());
+                }
                 xml.refreshFull();
                 manifest = xml.getBytes();
             }
@@ -64,6 +72,51 @@ final class ApkProcessor {
         if (!result.isVerified()) {
             throw new IOException("Проверка подписи APK завершилась ошибкой: " + result.getErrors());
         }
+    }
+
+    private static void declareExportedComponents(ResXmlElement manifest) {
+        ResXmlElement application = manifest.getElement("application");
+        if (application == null) {
+            return;
+        }
+
+        for (Iterator<?> children = application.getElements(); children.hasNext(); ) {
+            ResXmlElement component = (ResXmlElement) children.next();
+            String tag = component.getName();
+            boolean activity = "activity".equals(tag) || "activity-alias".equals(tag);
+            if ((!activity && !"service".equals(tag) && !"receiver".equals(tag))
+                    || component.hasAttribute(EXPORTED_ID)
+                    || component.getElement("intent-filter") == null) {
+                continue;
+            }
+
+            boolean exported = activity && hasLauncherFilter(component);
+            ResXmlAttribute attribute = component.getOrCreateAndroidAttribute("exported", EXPORTED_ID);
+            attribute.setValueAsBoolean(exported);
+        }
+    }
+
+    private static boolean hasLauncherFilter(ResXmlElement component) {
+        for (Iterator<?> filters = component.getElements("intent-filter"); filters.hasNext(); ) {
+            ResXmlElement filter = (ResXmlElement) filters.next();
+            if (hasNamedChild(filter, "action", "android.intent.action.MAIN")
+                    && (hasNamedChild(filter, "category", "android.intent.category.LAUNCHER")
+                    || hasNamedChild(filter, "category", "android.intent.category.LEANBACK_LAUNCHER"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasNamedChild(ResXmlElement parent, String tag, String name) {
+        for (Iterator<?> children = parent.getElements(tag); children.hasNext(); ) {
+            ResXmlElement child = (ResXmlElement) children.next();
+            ResXmlAttribute attribute = child.searchAttributeByResourceId(NAME_ID);
+            if (attribute != null && name.equals(attribute.getValueAsString())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static byte[] readManifest(ZipFile input) throws IOException {
